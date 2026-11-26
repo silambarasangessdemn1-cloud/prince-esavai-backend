@@ -8,6 +8,7 @@ import {
   handleCashfreeWebhook,
   getAdminWalletOverview,
   getAdminWalletTransactions,
+  getAdminUsersRecharges,
   adminAdjustWallet,
 } from '../controllers/walletController.js';
 import { protect } from '../middleware/authMiddleware.js';
@@ -27,6 +28,7 @@ router.post('/debit', protect, debitWalletForService);
 // Admin wallet oversight endpoints (protected)
 router.get('/admin/overview', protect, getAdminWalletOverview);
 router.get('/admin/transactions', protect, getAdminWalletTransactions);
+router.get('/admin/users-recharges', protect, getAdminUsersRecharges);
 router.post('/admin/adjust', protect, adminAdjustWallet);
 
 export default router;
