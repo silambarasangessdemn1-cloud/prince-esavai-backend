@@ -1,52 +1,69 @@
 import Payment from '../models/Payment.js';
 
+/**
+ * Submit payment details for an application to persist in MongoDB database
+ */
 export const submitPayment = async (req, res, next) => {
   try {
     const {
       ticketNumber,
       serviceId,
       serviceName,
-      category,
+      category = 'General',
       applicantName,
       applicantPhone,
       amount,
       utrNumber,
-      upiIdUsed,
-      paymentScreenshot,
+      upiIdUsed = 'jjesper143@oksbi',
+      paymentScreenshot = '',
+      paymentMethod = 'UPI QR',
+      status = 'Pending Verification',
+      notes = '',
     } = req.body;
 
-    if (!ticketNumber || !serviceId || !applicantName || !applicantPhone || !utrNumber) {
+    if (!ticketNumber || !serviceId || !serviceName || !applicantName || !applicantPhone || amount === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Missing required payment details (ticketNumber, serviceId, applicantName, applicantPhone, utrNumber)',
+        message: 'Required payment fields are missing (ticketNumber, serviceId, serviceName, applicantName, applicantPhone, amount)',
       });
     }
 
-    const cleanUtr = String(utrNumber).trim();
-    if (cleanUtr.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide a valid UTR / UPI Transaction Reference Number',
-      });
-    }
-
-    const payment = await Payment.create({
-      ticketNumber,
-      serviceId,
-      serviceName: serviceName || serviceId,
-      category: category || 'General',
-      applicantName,
-      applicantPhone,
-      amount: Number(amount) || 0,
-      utrNumber: cleanUtr,
-      upiIdUsed: upiIdUsed || 'jjesper143@oksbi',
-      paymentScreenshot: paymentScreenshot || '',
-      status: 'Pending Verification',
+    // Check if payment already exists for this ticket or UTR
+    let payment = await Payment.findOne({
+      $or: [
+        { ticketNumber: ticketNumber.trim() },
+        ...(utrNumber ? [{ utrNumber: utrNumber.trim() }] : []),
+      ],
     });
+
+    if (payment) {
+      payment.amount = Number(amount) || payment.amount;
+      if (utrNumber) payment.utrNumber = utrNumber.trim();
+      if (paymentScreenshot) payment.paymentScreenshot = paymentScreenshot;
+      if (paymentMethod) payment.paymentMethod = paymentMethod;
+      if (status) payment.status = status;
+      await payment.save();
+    } else {
+      payment = await Payment.create({
+        ticketNumber: ticketNumber.trim(),
+        serviceId: serviceId.trim(),
+        serviceName: serviceName.trim(),
+        category,
+        applicantName: applicantName.trim(),
+        applicantPhone: applicantPhone.trim(),
+        amount: Number(amount) || 0,
+        utrNumber: (utrNumber || `UTR-${Date.now()}`).trim(),
+        upiIdUsed,
+        paymentScreenshot,
+        paymentMethod,
+        status: paymentMethod.toLowerCase().includes('wallet') ? 'Verified & Approved' : status,
+        notes,
+      });
+    }
 
     return res.status(201).json({
       success: true,
-      message: 'Payment details submitted successfully. Verification pending by Admin.',
+      message: 'Payment record successfully saved in database',
       data: payment,
     });
   } catch (error) {

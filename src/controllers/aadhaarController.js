@@ -98,7 +98,7 @@ export const listAllIssues = async (req, res, next) => {
     const filter = {};
 
     // User Id Scoping: Unless admin requesting all, citizen only sees their own submitted records
-    const isAdminScope = req.user?.role === 'admin' && req.query.scope === 'all';
+    const isAdminScope = req.user?.role === 'admin' || req.query.scope === 'all';
     if (!isAdminScope) {
       if (!req.user) {
         return res.status(200).json({
@@ -112,7 +112,13 @@ export const listAllIssues = async (req, res, next) => {
       filter.submittedBy = req.user._id;
     }
 
-    if (req.query.status)    filter.status    = req.query.status;
+    if (req.query.status && req.query.status !== 'all' && req.query.status !== 'All') {
+      if (req.query.status.includes(',')) {
+        filter.status = { $in: req.query.status.split(',').map((s) => s.trim()) };
+      } else {
+        filter.status = req.query.status;
+      }
+    }
     if (req.query.priority)  filter.priority  = req.query.priority;
     if (req.query.issueType) filter.issueType = req.query.issueType;
 
@@ -444,7 +450,7 @@ export const deleteIssue = async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 export const getStats = async (req, res, next) => {
   try {
-    const isAdminScope = req.user?.role === 'admin' && req.query.scope === 'all';
+    const isAdminScope = req.user?.role === 'admin' || req.query.scope === 'all';
     const matchFilter = isAdminScope ? {} : req.user ? { submittedBy: req.user._id } : { submittedBy: null };
 
     const [

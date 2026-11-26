@@ -12,6 +12,14 @@ export const RATION_SERVICE_TYPES = [
   'Mobile Number Update / Link',
   'Smart Card QR Code & Download',
   'Card Type Conversion',
+  'Name Transfer',
+  'Name Transfer (பெயர் மாற்றம்)',
+  'Smart Card Name Correction',
+  'Smart Card DOB Correction',
+  'Smart Card Address Correction',
+  'Smart Card Photo Change',
+  'Smart Card Number Missing',
+  'Smart Card PDF Green Card',
 ];
 
 export const CARD_TYPES = [
@@ -259,6 +267,17 @@ const rationRequestSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+
+    // Supporting Documents (Smart Card Photo, Aadhaar Photo, etc.)
+    documents: [
+      {
+        name: { type: String, default: '' },
+        url: { type: String, default: '' },
+        type: { type: String, default: '' },
+        size: { type: String, default: '' },
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
 
     priority: {
       type: String,

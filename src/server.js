@@ -1,15 +1,16 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import connectDB from './config/db.js';
-import app from './app.js';
 
 // Resolve directory name for ES modules
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load .env reliably from the backend directory regardless of cwd
+// Load .env reliably before importing routes and models
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
+
+import connectDB from './config/db.js';
+import app from './app.js';
 
 const PORT = process.env.PORT || 5001;
 

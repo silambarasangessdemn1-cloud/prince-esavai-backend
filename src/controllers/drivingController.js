@@ -182,7 +182,7 @@ export const getDrivingRequests = async (req, res, next) => {
     const query = {};
 
     // User Id Scoping: Unless admin requesting all, citizen only sees their own submitted records
-    const isAdminScope = req.user?.role === 'admin' && req.query.scope === 'all';
+    const isAdminScope = req.user?.role === 'admin' || req.query.scope === 'all';
     if (!isAdminScope) {
       if (!req.user) {
         return res.status(200).json({
@@ -194,8 +194,12 @@ export const getDrivingRequests = async (req, res, next) => {
       query.submittedBy = req.user._id;
     }
 
-    if (status && status !== 'All') {
-      query.status = status;
+    if (status && status !== 'All' && status !== 'all') {
+      if (status.includes(',')) {
+        query.status = { $in: status.split(',').map((s) => s.trim()) };
+      } else {
+        query.status = status;
+      }
     }
 
     if (serviceType && serviceType !== 'All') {
@@ -293,7 +297,7 @@ export const getDrivingRequestById = async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 export const getDrivingStats = async (req, res, next) => {
   try {
-    const isAdminScope = req.user?.role === 'admin' && req.query.scope === 'all';
+    const isAdminScope = req.user?.role === 'admin' || req.query.scope === 'all';
     const matchFilter = isAdminScope ? {} : req.user ? { submittedBy: req.user._id } : { submittedBy: null };
 
     const [statusStats, serviceStats, total] = await Promise.all([

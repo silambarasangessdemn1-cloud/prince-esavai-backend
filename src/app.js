@@ -9,9 +9,10 @@ import voterRoutes from './routes/voterRoutes.js';
 import rationRoutes from './routes/rationRoutes.js';
 import drivingRoutes from './routes/drivingRoutes.js';
 import vehicleRoutes from './routes/vehicleRoutes.js';
-import farmerRoutes from './routes/farmerRoutes.js';
 import pricingRoutes from './routes/pricingRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
+import walletRoutes from './routes/walletRoutes.js';
+import applicationRoutes from './routes/applicationRoutes.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
@@ -66,8 +67,14 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
-// Body parsers
-app.use(express.json());
+// Body parsers with raw body preservation for Cashfree webhook signature verification
+app.use(
+  express.json({
+    verify: (req, res, buf) => {
+      req.rawBody = buf.toString();
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // Request logging in development
@@ -126,14 +133,17 @@ app.use('/api/driving', drivingRoutes);
 // Mount Vehicle Services Routes
 app.use('/api/vehicle', vehicleRoutes);
 
-// Mount Farmer & Agriculture Services Routes
-app.use('/api/farmer', farmerRoutes);
-
 // Mount Pricing Portal Routes
 app.use('/api/pricing', pricingRoutes);
 
-// Mount Payment & UTR Verification Routes
+// Mount Payment & UTR Verification Routes (Historical / Legacy)
 app.use('/api/payments', paymentRoutes);
+
+// Mount Cashfree Payment Gateway & Wallet Engine Routes
+app.use('/api/wallet', walletRoutes);
+
+// Mount Centralized Service Application Engine Routes
+app.use('/api/applications', applicationRoutes);
 
 // Fallback for undefined routes
 app.use(notFound);
