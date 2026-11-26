@@ -83,7 +83,13 @@ class CashfreeService {
       body: JSON.stringify(payload),
     });
 
-    const data = await res.json();
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { message: rawText.slice(0, 300) };
+    }
 
     if (!res.ok) {
       const msg = data.message || data.error || 'Failed to create Cashfree payment order';
@@ -102,7 +108,14 @@ class CashfreeService {
       headers: this.getHeaders(),
     });
 
-    const data = await res.json();
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { message: rawText.slice(0, 300) };
+    }
+
     if (!res.ok) {
       throw new Error(data.message || `Failed to fetch order ${orderId} from Cashfree`);
     }
@@ -119,7 +132,14 @@ class CashfreeService {
       headers: this.getHeaders(),
     });
 
-    const data = await res.json();
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { message: rawText.slice(0, 300) };
+    }
+
     if (!res.ok) {
       throw new Error(data.message || `Failed to fetch payments for order ${orderId}`);
     }

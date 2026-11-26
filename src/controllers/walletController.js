@@ -248,7 +248,12 @@ export const createTopupOrder = async (req, res, next) => {
       },
     });
   } catch (error) {
-    next(error);
+    console.error('Cashfree top-up order error:', error.message);
+    return res.status(error.status || 400).json({
+      success: false,
+      error: 'PAYMENT_GATEWAY_ERROR',
+      message: error.message || 'Failed to initialize Cashfree payment order. Please ensure Cashfree credentials are valid.',
+    });
   }
 };
 
