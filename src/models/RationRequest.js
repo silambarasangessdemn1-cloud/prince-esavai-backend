@@ -18,6 +18,8 @@ export const RATION_SERVICE_TYPES = [
   'Smart Card DOB Correction',
   'Smart Card Address Correction',
   'Smart Card Photo Change',
+  'Smart Card Name / DOB / Address Correction & Photo Change',
+  'Smart Card Correction & Photo Change',
   'Smart Card Number Missing',
   'Smart Card PDF Green Card',
 ];
