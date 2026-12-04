@@ -70,12 +70,13 @@ app.options('*', cors(corsOptions));
 // Body parsers with raw body preservation for Cashfree webhook signature verification
 app.use(
   express.json({
+    limit: '50mb',
     verify: (req, res, buf) => {
       req.rawBody = buf.toString();
     },
   })
 );
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // Request logging in development
 if (process.env.NODE_ENV === 'development') {

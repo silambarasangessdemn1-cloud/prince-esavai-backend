@@ -29,6 +29,13 @@ export const errorHandler = (err, req, res, next) => {
     errorType = 'VALIDATION_ERROR';
   }
 
+  // Payload too large error
+  if (err.type === 'entity.too.large' || err.name === 'PayloadTooLargeError' || err.status === 413) {
+    statusCode = 413;
+    message = 'Uploaded files or request payload are too large. Please upload smaller images or PDFs.';
+    errorType = 'PAYLOAD_TOO_LARGE';
+  }
+
   // Mongoose invalid ObjectId
   if (err.name === 'CastError') {
     statusCode = 404;
