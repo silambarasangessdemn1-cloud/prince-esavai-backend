@@ -5,6 +5,7 @@ import {
   createTopupOrder,
   verifyTopupOrder,
   debitWalletForService,
+  refundFailedDebit,
   handleCashfreeWebhook,
   getAdminWalletOverview,
   getAdminWalletTransactions,
@@ -24,6 +25,7 @@ router.get('/transactions', protect, getWalletTransactions);
 router.post('/topup/create-order', protect, createTopupOrder);
 router.post('/topup/verify', protect, verifyTopupOrder);
 router.post('/debit', protect, debitWalletForService);
+router.post('/refund', protect, refundFailedDebit);
 
 // Admin wallet oversight endpoints (protected)
 router.get('/admin/overview', protect, getAdminWalletOverview);

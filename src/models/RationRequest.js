@@ -196,9 +196,9 @@ const rationRequestSchema = new mongoose.Schema(
     // Contact Information
     applicantPhone: {
       type: String,
-      required: [true, 'Contact mobile number is required'],
       trim: true,
-      match: [/^\d{10}$/, 'Mobile number must be exactly 10 digits'],
+      match: [/^\d{10}$|^$/, 'Mobile number must be exactly 10 digits'],
+      default: '',
     },
 
     applicantEmail: {

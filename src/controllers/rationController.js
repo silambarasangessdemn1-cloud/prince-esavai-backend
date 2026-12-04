@@ -69,16 +69,10 @@ export const submitRationRequest = async (req, res, next) => {
       priority,
     } = req.body;
 
-    if (!applicantName || !applicantName.trim()) {
-      return res.status(400).json({
-        success: false,
-        error: 'MISSING_NAME',
-        message: 'Applicant name is required.',
-      });
-    }
+    const resolvedApplicantName = (applicantName && String(applicantName).trim()) || 'Citizen';
 
     const cleanPhone = String(applicantPhone || '').replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
+    if (cleanPhone && cleanPhone.length < 10) {
       return res.status(400).json({
         success: false,
         error: 'INVALID_PHONE',
@@ -89,7 +83,7 @@ export const submitRationRequest = async (req, res, next) => {
     let cleanAadhaar = '';
     if (aadhaarNumber && String(aadhaarNumber).trim()) {
       cleanAadhaar = String(aadhaarNumber).replace(/\D/g, '');
-      if (cleanAadhaar.length !== 12) {
+      if (cleanAadhaar && cleanAadhaar.length !== 12) {
         return res.status(400).json({
           success: false,
           error: 'INVALID_AADHAAR',
@@ -106,7 +100,7 @@ export const submitRationRequest = async (req, res, next) => {
     // Default user identity for portal citizens
     const currentUser = req.user || {
       _id: '65e000000000000000000001',
-      username: applicantName.trim(),
+      username: resolvedApplicantName,
       role: 'citizen',
     };
 
@@ -123,7 +117,7 @@ export const submitRationRequest = async (req, res, next) => {
       serviceType,
       rationCardNumber: cleanCardNo,
       cardType: cardType || 'PHH - Priority Household (Rice)',
-      applicantName: applicantName.trim(),
+      applicantName: resolvedApplicantName,
       relativeName: relativeName ? relativeName.trim() : '',
       relationType: relationType || 'Husband',
       gender: gender || 'Female',

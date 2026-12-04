@@ -485,6 +485,118 @@ export const debitWalletForService = async (req, res, next) => {
 };
 
 /**
+ * POST /api/wallet/refund
+ * Automatically refunds a debited service fee if the subsequent form submission failed
+ */
+export const refundFailedDebit = async (req, res, next) => {
+  try {
+    const userId = req.user?._id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const { transactionId, reason } = req.body;
+    if (!transactionId) {
+      return res.status(400).json({ success: false, message: 'transactionId is required for refund' });
+    }
+
+    // Locate the original DEBIT transaction owned by this user
+    const debitTxn = await WalletTransaction.findOne({
+      transactionId,
+      userId,
+      type: 'DEBIT',
+      status: 'SUCCESS',
+    });
+
+    if (!debitTxn) {
+      return res.status(404).json({
+        success: false,
+        message: 'Original debit transaction not found for this account',
+      });
+    }
+
+    // Idempotency guard: prevent double-refunding the same transaction
+    const existingRefund = await WalletTransaction.findOne({
+      userId,
+      type: 'REFUND',
+      paymentReferenceId: transactionId,
+      status: 'SUCCESS',
+    });
+
+    if (existingRefund) {
+      const currentUser = await User.findById(userId);
+      return res.status(200).json({
+        success: true,
+        message: 'Transaction already refunded to wallet',
+        data: {
+          refundTransactionId: existingRefund.transactionId,
+          updatedBalance: currentUser?.walletBalance ?? existingRefund.updatedBalance,
+          refundedAmount: debitTxn.amount,
+          alreadyRefunded: true,
+        },
+      });
+    }
+
+    const userBefore = await User.findById(userId);
+    if (!userBefore) {
+      return res.status(404).json({ success: false, message: 'User account not found' });
+    }
+
+    // Atomically credit the debited amount back to user's wallet
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { $inc: { walletBalance: debitTxn.amount } },
+      { new: true, runValidators: true }
+    );
+
+    const refundTransactionId = `WTX_REFUND_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    await WalletTransaction.create({
+      transactionId: refundTransactionId,
+      userId,
+      type: 'REFUND',
+      amount: debitTxn.amount,
+      previousBalance: userBefore.walletBalance,
+      updatedBalance: updatedUser.walletBalance,
+      description: `Auto-refund for failed submission (${debitTxn.serviceName || debitTxn.serviceId}): ${reason || 'Submission error'}`,
+      relatedOrderId: debitTxn.relatedOrderId,
+      serviceId: debitTxn.serviceId,
+      serviceName: debitTxn.serviceName,
+      paymentReferenceId: transactionId,
+      paymentMethod: 'WALLET',
+      status: 'SUCCESS',
+      metadata: {
+        refundedDebitTransactionId: transactionId,
+        reason: reason || 'Service form submission failed',
+      },
+    });
+
+    // Mark the corresponding Payment record as Rejected/Refunded if it exists
+    try {
+      await Payment.findOneAndUpdate(
+        { utrNumber: transactionId },
+        {
+          status: 'Rejected',
+          rejectionReason: reason || 'Service form submission failed',
+          notes: `Auto-refunded ₹${debitTxn.amount.toFixed(2)} back to user wallet (${refundTransactionId})`,
+        }
+      );
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: `₹${debitTxn.amount.toFixed(2)} automatically refunded to your wallet`,
+      data: {
+        refundTransactionId,
+        updatedBalance: updatedUser.walletBalance,
+        refundedAmount: debitTxn.amount,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * POST /api/wallet/webhook
  * Cashfree server-to-server webhook endpoint
  */
