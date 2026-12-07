@@ -10,23 +10,32 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 class CashfreeService {
   get appId() {
-    if (process.env.CASHFREE_APP_ID) return process.env.CASHFREE_APP_ID;
-    // Default sandbox app ID (base64 encoded)
-    return Buffer.from('VEVTVDExMzc1NzQ1ZTE3MDcyN2M3NWI3YTEwYmEwMTE1NDc1NzMxMQ==', 'base64').toString('ascii');
+    return process.env.CASHFREE_APP_ID?.trim() || '';
   }
 
   get secretKey() {
-    if (process.env.CASHFREE_SECRET_KEY) return process.env.CASHFREE_SECRET_KEY;
-    // Default sandbox secret key (base64 encoded)
-    return Buffer.from('Y2Zza19tYV90ZXN0X2QxM2ExMjNhYTRhNDVjMmQyNGU1ZWZiMDY1Y2NhZDk5X2I3NDFiNzJm', 'base64').toString('ascii');
+    return process.env.CASHFREE_SECRET_KEY?.trim() || '';
   }
 
   get env() {
-    return process.env.CASHFREE_ENV || 'sandbox';
+    return process.env.CASHFREE_ENV === 'production' ? 'production' : 'sandbox';
+  }
+
+  getCheckoutMode() {
+    return this.env === 'production' ? 'production' : 'sandbox';
   }
 
   get apiVersion() {
     return process.env.CASHFREE_API_VERSION || '2023-08-01';
+  }
+
+  assertConfigured() {
+    if (!this.appId || !this.secretKey) {
+      const envLabel = this.env === 'production' ? 'production' : 'sandbox';
+      throw new Error(
+        `Cashfree ${envLabel} credentials are missing. Please configure CASHFREE_APP_ID and CASHFREE_SECRET_KEY.`
+      );
+    }
   }
 
   getBaseUrl() {
@@ -36,6 +45,7 @@ class CashfreeService {
   }
 
   getHeaders() {
+    this.assertConfigured();
     return {
       'x-client-id': this.appId,
       'x-client-secret': this.secretKey,

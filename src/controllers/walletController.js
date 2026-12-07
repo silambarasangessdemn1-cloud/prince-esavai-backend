@@ -9,7 +9,53 @@ const MIN_TOPUP = Number(process.env.MIN_WALLET_TOPUP) || 10;
 const MAX_TOPUP = Number(process.env.MAX_WALLET_TOPUP) || 50000;
 
 /**
+ * Helper: Validate Cashfree order/payment payload against our stored CashfreeOrder
+ */
+function validateCashfreeOrderMatch(storedOrder, cfOrderData, paymentData = null) {
+  if (!cfOrderData || String(cfOrderData.order_id || '') !== String(storedOrder.orderId)) {
+    return 'Cashfree order_id mismatch';
+  }
+
+  if (
+    storedOrder.cfOrderId &&
+    cfOrderData.cf_order_id &&
+    String(cfOrderData.cf_order_id) !== String(storedOrder.cfOrderId)
+  ) {
+    return 'Cashfree cf_order_id mismatch';
+  }
+
+  const cfAmount = Number(cfOrderData.order_amount);
+  if (!Number.isFinite(cfAmount) || Math.abs(cfAmount - Number(storedOrder.orderAmount)) >= 0.001) {
+    return `Cashfree order_amount mismatch (expected ${storedOrder.orderAmount}, got ${cfOrderData.order_amount})`;
+  }
+
+  const expectedCurrency = String(storedOrder.orderCurrency || 'INR').toUpperCase();
+  const cfCurrency = String(cfOrderData.order_currency || '').toUpperCase();
+  if (!cfCurrency || cfCurrency !== expectedCurrency) {
+    return `Cashfree order_currency mismatch (expected ${expectedCurrency}, got ${cfOrderData.order_currency})`;
+  }
+
+  if (paymentData) {
+    if (paymentData.payment_currency !== undefined && paymentData.payment_currency !== null) {
+      const payCurrency = String(paymentData.payment_currency).toUpperCase();
+      if (payCurrency !== expectedCurrency) {
+        return `Cashfree payment_currency mismatch (expected ${expectedCurrency}, got ${paymentData.payment_currency})`;
+      }
+    }
+    if (paymentData.payment_amount !== undefined && paymentData.payment_amount !== null) {
+      const payAmount = Number(paymentData.payment_amount);
+      if (!Number.isFinite(payAmount) || Math.abs(payAmount - Number(storedOrder.orderAmount)) >= 0.001) {
+        return `Cashfree payment_amount mismatch (expected ${storedOrder.orderAmount}, got ${paymentData.payment_amount})`;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Helper: Idempotently credit wallet after verified Cashfree payment
+ * Uses a single MongoDB transaction across CashfreeOrder, User, and WalletTransaction.
  */
 async function executeIdempotentWalletCredit({
   orderId,
@@ -17,95 +63,99 @@ async function executeIdempotentWalletCredit({
   paymentMethod = 'CASHFREE',
   rawWebhookData = null,
 }) {
-  // 1. Check order existence
-  const cfOrder = await CashfreeOrder.findOne({ orderId });
-  if (!cfOrder) {
-    throw new Error(`Order ${orderId} not found in database`);
-  }
+  const session = await mongoose.startSession();
+  let txResult;
 
-  // Idempotency: Already credited
-  if (cfOrder.walletCredited) {
-    const user = await User.findById(cfOrder.userId);
-    return {
-      alreadyCredited: true,
-      user,
-      cfOrder,
-      updatedBalance: user?.walletBalance || 0,
-    };
-  }
-
-  // 2. Atomic findOneAndUpdate on CashfreeOrder to lock this credit attempt
-  const lockedOrder = await CashfreeOrder.findOneAndUpdate(
-    { orderId, walletCredited: false },
-    {
-      $set: {
+  try {
+    await session.withTransaction(async () => {
+      // 1. Conditionally claim the order atomically inside the transaction
+      const updateSet = {
         orderStatus: 'PAID',
         paymentStatus: 'SUCCESS',
-        cfPaymentId: cfPaymentId || cfOrder.cfPaymentId,
-        paymentMethod: paymentMethod || cfOrder.paymentMethod,
-        webhookReceived: Boolean(rawWebhookData),
-        ...(rawWebhookData ? { webhookData: rawWebhookData } : {}),
-      },
-    },
-    { new: true }
-  );
+        walletCredited: true,
+        creditedAt: new Date(),
+      };
+      if (cfPaymentId) updateSet.cfPaymentId = cfPaymentId;
+      if (paymentMethod) updateSet.paymentMethod = paymentMethod;
+      if (rawWebhookData) {
+        updateSet.webhookReceived = true;
+        updateSet.webhookData = rawWebhookData;
+      }
 
-  if (!lockedOrder || lockedOrder.walletCredited) {
-    // Another concurrent process or webhook already processed it
-    const user = await User.findById(cfOrder.userId);
-    return {
-      alreadyCredited: true,
-      user,
-      cfOrder: lockedOrder,
-      updatedBalance: user?.walletBalance || 0,
-    };
+      const lockedOrder = await CashfreeOrder.findOneAndUpdate(
+        { orderId, walletCredited: false },
+        { $set: updateSet },
+        { new: true, session }
+      );
+
+      if (!lockedOrder) {
+        const existingOrder = await CashfreeOrder.findOne({ orderId }).session(session);
+        if (!existingOrder) {
+          throw new Error(`Order ${orderId} not found in database`);
+        }
+        const user = await User.findById(existingOrder.userId).session(session);
+        txResult = {
+          alreadyCredited: true,
+          user,
+          cfOrder: existingOrder,
+          updatedBalance: user?.walletBalance || 0,
+        };
+        return;
+      }
+
+      // 2. Atomically increment User balance
+      const topupAmount = Number(lockedOrder.orderAmount);
+      const updatedUser = await User.findByIdAndUpdate(
+        lockedOrder.userId,
+        { $inc: { walletBalance: topupAmount } },
+        { new: true, runValidators: true, session }
+      );
+
+      if (!updatedUser) {
+        throw new Error(`User ${lockedOrder.userId} not found for wallet credit`);
+      }
+
+      const updatedBalance = Math.round(Number(updatedUser.walletBalance) * 100) / 100;
+      const previousBalance = Math.max(0, Math.round((updatedBalance - topupAmount) * 100) / 100);
+
+      // 3. Create immutable CREDIT ledger record
+      const transactionId = `WTX_${Date.now()}_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+      const [ledgerEntry] = await WalletTransaction.create(
+        [
+          {
+            transactionId,
+            userId: lockedOrder.userId,
+            type: 'CREDIT',
+            amount: topupAmount,
+            previousBalance,
+            updatedBalance,
+            description: `Wallet Top-up via Cashfree (Order: ${orderId})`,
+            cashfreeOrderId: orderId,
+            paymentReferenceId: cfPaymentId || lockedOrder.cfOrderId,
+            paymentMethod: paymentMethod || 'CASHFREE',
+            status: 'SUCCESS',
+            metadata: {
+              orderId,
+              cfPaymentId,
+            },
+          },
+        ],
+        { session }
+      );
+
+      txResult = {
+        alreadyCredited: false,
+        user: updatedUser,
+        cfOrder: lockedOrder,
+        transaction: ledgerEntry,
+        updatedBalance,
+      };
+    });
+  } finally {
+    await session.endSession();
   }
 
-  // 3. Atomically credit User balance
-  const userBefore = await User.findById(lockedOrder.userId);
-  const previousBalance = userBefore ? userBefore.walletBalance : 0;
-  const topupAmount = lockedOrder.orderAmount;
-
-  const updatedUser = await User.findByIdAndUpdate(
-    lockedOrder.userId,
-    { $inc: { walletBalance: topupAmount } },
-    { new: true, runValidators: true }
-  );
-
-  const updatedBalance = updatedUser.walletBalance;
-
-  // 4. Mark order as credited
-  lockedOrder.walletCredited = true;
-  lockedOrder.creditedAt = new Date();
-  await lockedOrder.save();
-
-  // 5. Create immutable ledger record
-  const transactionId = `WTX_${Date.now()}_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-  const ledgerEntry = await WalletTransaction.create({
-    transactionId,
-    userId: lockedOrder.userId,
-    type: 'CREDIT',
-    amount: topupAmount,
-    previousBalance,
-    updatedBalance,
-    description: `Wallet Top-up via Cashfree (Order: ${orderId})`,
-    cashfreeOrderId: orderId,
-    paymentReferenceId: cfPaymentId || lockedOrder.cfOrderId,
-    paymentMethod: paymentMethod || 'CASHFREE',
-    status: 'SUCCESS',
-    metadata: {
-      orderId,
-      cfPaymentId,
-    },
-  });
-
-  return {
-    alreadyCredited: false,
-    user: updatedUser,
-    cfOrder: lockedOrder,
-    transaction: ledgerEntry,
-    updatedBalance,
-  };
+  return txResult;
 }
 
 /**
@@ -191,9 +241,22 @@ export const createTopupOrder = async (req, res, next) => {
     }
 
     const { amount } = req.body;
+    const rawAmountStr = amount === undefined || amount === null ? '' : String(amount).trim();
     const numericAmount = Number(amount);
 
-    if (isNaN(numericAmount) || numericAmount < MIN_TOPUP || numericAmount > MAX_TOPUP) {
+    if (
+      !rawAmountStr ||
+      !Number.isFinite(numericAmount) ||
+      !/^\d+(\.\d{1,2})?$/.test(rawAmountStr) ||
+      Math.abs(Math.round(numericAmount * 100) - numericAmount * 100) > 1e-9
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Top-up amount must be a valid positive number with at most 2 decimal places',
+      });
+    }
+
+    if (numericAmount < MIN_TOPUP || numericAmount > MAX_TOPUP) {
       return res.status(400).json({
         success: false,
         message: `Top-up amount must be between ₹${MIN_TOPUP} and ₹${MAX_TOPUP}`,
@@ -245,6 +308,7 @@ export const createTopupOrder = async (req, res, next) => {
         paymentSessionId: cfResponse.payment_session_id,
         orderAmount: numericAmount,
         currency: 'INR',
+        checkoutMode: cashfreeService.getCheckoutMode(),
       },
     });
   } catch (error) {
@@ -319,6 +383,16 @@ export const verifyTopupOrder = async (req, res, next) => {
       });
     }
 
+    // Validate Cashfree order reference, amount, and currency against stored order
+    const mismatchError = validateCashfreeOrderMatch(order, cfOrderData, successfulPayment);
+    if (mismatchError) {
+      return res.status(400).json({
+        success: false,
+        error: 'ORDER_VERIFICATION_MISMATCH',
+        message: mismatchError,
+      });
+    }
+
     // Execute idempotent credit
     const result = await executeIdempotentWalletCredit({
       orderId,
@@ -328,11 +402,14 @@ export const verifyTopupOrder = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: `₹${order.orderAmount} successfully credited to your wallet!`,
+      message: result.alreadyCredited
+        ? 'Wallet already credited for this payment'
+        : `₹${order.orderAmount} successfully credited to your wallet!`,
       data: {
         walletBalance: result.updatedBalance,
         orderId,
-        creditedAmount: order.orderAmount,
+        creditedAmount: result.alreadyCredited ? 0 : order.orderAmount,
+        alreadyCredited: Boolean(result.alreadyCredited),
         transactionId: result.transaction?.transactionId,
       },
     });
@@ -628,19 +705,45 @@ export const handleCashfreeWebhook = async (req, res, next) => {
       const paymentStatus = paymentData?.payment_status;
 
       if (orderStatus === 'PAID' || paymentStatus === 'SUCCESS') {
-        await executeIdempotentWalletCredit({
+        const storedOrder = await CashfreeOrder.findOne({ orderId });
+        if (!storedOrder) {
+          return res.status(404).json({
+            success: false,
+            message: `Order ${orderId} not found`,
+          });
+        }
+
+        const mismatchError = validateCashfreeOrderMatch(storedOrder, orderData, paymentData);
+        if (mismatchError) {
+          return res.status(400).json({
+            success: false,
+            error: 'ORDER_VERIFICATION_MISMATCH',
+            message: mismatchError,
+          });
+        }
+
+        const creditResult = await executeIdempotentWalletCredit({
           orderId,
           cfPaymentId: paymentData ? String(paymentData.cf_payment_id) : '',
           paymentMethod: paymentData ? paymentData.payment_group : 'CASHFREE_WEBHOOK',
           rawWebhookData: payload,
+        });
+
+        return res.status(200).json({
+          status: 'OK',
+          alreadyCredited: Boolean(creditResult?.alreadyCredited),
         });
       }
     }
 
     return res.status(200).json({ status: 'OK' });
   } catch (error) {
-    // Return 200 to acknowledge webhook receipt even if error, to prevent Cashfree spam retries
-    return res.status(200).json({ status: 'ERROR_RECORDED', message: error.message });
+    // Return 500 so Cashfree retries transient processing failures
+    return res.status(500).json({
+      success: false,
+      status: 'RETRYABLE_ERROR',
+      message: error.message,
+    });
   }
 };
 
